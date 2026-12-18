@@ -568,14 +568,22 @@
       if (c.children.length) groups.push({ mid: x / 2, kids: c.children });
     });
     groups.sort((a, b) => a.mid - b.mid);
-    let edge = -Infinity;
+
+    // each child brings their own partners and children, so lay them out as whole blocks
+    let below = [];
     for (const g of groups) {
-      const w = (g.kids.length - 1) * KID_GAP;
-      const left = Math.max(g.mid - w / 2, edge + KID_GAP);
-      g.kids.forEach((k, i) => nodes.push({ id: k, x: left + i * KID_GAP, row: p.gen - 1 }));
-      edge = left + w;
+      let row = [];
+      for (const k of g.kids) {
+        const block = familyBlock(k);
+        if (row.length) shift(block, clearance(row, block));
+        row = row.concat(block);
+      }
+      const top = contour(row).get(p.gen - 1);
+      shift(row, g.mid - (top.l + top.r) / 2);
+      if (below.length) shift(row, Math.max(0, clearance(below, row)));
+      below = below.concat(row);
     }
-    return nodes;
+    return nodes.concat(below);
   }
 
   function familyBlock(id) {
