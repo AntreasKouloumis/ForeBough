@@ -111,6 +111,8 @@
       return (c.apart ? "Former " + word : word[0].toUpperCase() + word.slice(1)) + " of " + firstOf(anchor);
     }
     if (p.kind === "kid") {
+      const parent = C(p.parents).a;
+      if (P(parent).kind === "kid" || P(parent).kind === "half") return pick("Son", "Daughter", "Child") + " of " + firstOf(parent);
       if (p.gen === -1) return "Your " + pick("nephew", "niece", "niece or nephew");
       if (p.gen === 0) return "Your cousin";
       if (p.gen === 1) return "Your parent's cousin";
@@ -275,7 +277,9 @@
           );
         } else {
           C(task.cid).listDone = true;
-          if (task.what === "sib") for (const id of ids) if (known(id)) front.push({ t: "spouse", pid: id });
+          // everyone off the direct line gets asked who they married and their children,
+          // down to two generations below you
+          for (const id of ids) if (known(id) && P(id).gen > -2) front.push({ t: "spouse", pid: id });
         }
         break;
       }
@@ -380,6 +384,8 @@
       return `${owner} ${role} ${name}`;
     }
     const rel = relation(id);
+    const child = rel.match(/^(Son|Daughter|Child) of (.+)$/);
+    if (child) return `${possessive(C(p.parents).a)} ${child[1].toLowerCase()} ${name}`;
     if (!rel.startsWith("Your ")) return name;
     return "your " + rel.slice(5).replace(/^(paternal|maternal) /, "") + " " + name;
   }
@@ -859,7 +865,9 @@
       if (p.sex) have++;
       if (p.born || p.bornUnknown || p.unknown) have++;
     }
-    return total ? Math.round((have / total) * 100) : 0;
+    if (!total || !have) return 0;
+    // never show 0% once anything is filled in, and only 100% when it really is
+    return Math.min(have < total ? 99 : 100, Math.max(1, Math.round((have / total) * 100)));
   }
 
   function drawProgress(stage) {
@@ -981,7 +989,7 @@
   }
 
   function nameValue(sex) {
-    return { first: $("qFirst").value.trim(), last: $("qLast").value.trim(), nick: $("qNick").value.trim(), sex };
+    return { first: $("qFirst").value.trim(), last: $("qLast").value.trim() || $("qLast").dataset.default || "", nick: $("qNick").value.trim(), sex };
   }
 
   function anchorOf(id) {
@@ -1030,9 +1038,10 @@
     if (q.type === "name") {
       $("qFirst").value = "";
       $("qLast").value = q.last || "";
+      $("qLast").dataset.default = q.last || "";
       $("qNick").value = "";
-      $("qNick").hidden = true;
-      $("qNickOpen").hidden = false;
+      $("qNick").hidden = false;
+      $("qNickOpen").hidden = true;
       if (q.none) button(q.none, "ghost", () => answer(null));
       if (q.sex) {
         // picking brother or sister is also the submit
@@ -1261,6 +1270,7 @@
   $("resume").onclick = () => (state.done ? showDone() : showAsk());
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || $("ask").hidden || $("edit").open) return;
+    if (e.target.tagName === "BUTTON") return;
     if ($("qChoices").hidden || !$("qChoices").firstChild) return;
     e.preventDefault();
     $("qChoices").firstChild.click();
@@ -1269,10 +1279,15 @@
   // the form has no submit button any more, so Enter is handled by hand
   $("qForm").onsubmit = (e) => e.preventDefault();
   $("qForm").onkeydown = (e) => {
-    if (e.key !== "Enter") return;
+    // a button picked with Tab answers with its own Enter, like a click
+    if (e.key !== "Enter" || e.target.tagName === "BUTTON") return;
     e.preventDefault();
     e.stopPropagation();
     submit();
+  };
+  // an emptied surname goes back to the father's one when you leave the field
+  $("qLast").onblur = () => {
+    if (!$("qLast").value.trim()) $("qLast").value = $("qLast").dataset.default || "";
   };
   $("qNickOpen").onclick = () => {
     $("qNickOpen").hidden = true;
