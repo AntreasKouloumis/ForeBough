@@ -11,8 +11,8 @@
 
   // ---------- data ----------
 
-  function fresh(gens, lateral) {
-    return { gens, lateral, people: {}, couples: {}, queue: [], next: 1, root: null, asked: 0, done: false };
+  function fresh(gens, lateral, order) {
+    return { gens, lateral, order, people: {}, couples: {}, queue: [], next: 1, root: null, asked: 0, done: false };
   }
 
   function addPerson(props) {
@@ -130,8 +130,8 @@
 
   // ---------- the interview ----------
 
-  function start(gens, lateral) {
-    state = fresh(gens, lateral);
+  function start(gens, lateral, order) {
+    state = fresh(gens, lateral, order);
     history = [];
     state.root = addPerson({ kind: "you" });
     state.queue = [{ t: "you", pid: state.root }];
@@ -169,6 +169,24 @@
     return { front, back: [{ t: "ascend", pid: f }, { t: "ascend", pid: m }] };
   }
 
+  // With one side first, the waiting "go up a generation" steps are reordered so the
+  // chosen side is finished layer by layer before the other side starts. Other
+  // questions keep their place.
+  function sortSides(queue) {
+    const first = state.order;
+    if (first !== "F" && first !== "M") return queue;
+    const slots = [];
+    queue.forEach((t, i) => t.t === "ascend" && slots.push(i));
+    const rank = (t) => {
+      const p = P(t.pid);
+      const side = p.path ? (p.path[0] === first ? 0 : 1) : -1;
+      return side * 100 + p.gen;
+    };
+    const sorted = slots.map((i) => queue[i]).sort((a, b) => rank(a) - rank(b));
+    slots.forEach((i, k) => (queue[i] = sorted[k]));
+    return queue;
+  }
+
   // tasks that are worked out without asking anything
   function settle() {
     for (;;) {
@@ -177,7 +195,7 @@
       if (task.t === "ascend") {
         state.queue.shift();
         const r = ascend(task.pid);
-        state.queue = [...r.front, ...state.queue, ...r.back];
+        state.queue = sortSides([...r.front, ...state.queue, ...r.back]);
       } else if (task.t === "later") {
         state.queue.shift();
         const front = C(task.cid).apart ? task.who.filter(known).map((pid) => ({ t: "newPartner", pid, from: task.cid })) : [];
@@ -809,9 +827,10 @@
     const pad = 40;
     const box = {
       x: Math.min(...xs) - CARD_W / 2 - pad,
-      y: Math.min(...ys) - CARD_H / 2 - pad,
+      // extra room on top for the line that joins the oldest brothers and sisters
+      y: Math.min(...ys) - CARD_H / 2 - pad - 40,
       w: Math.max(...xs) - Math.min(...xs) + CARD_W + pad * 2,
-      h: Math.max(...ys) - Math.min(...ys) + CARD_H + pad * 2,
+      h: Math.max(...ys) - Math.min(...ys) + CARD_H + pad * 2 + 40,
     };
     const view = { ...(stage.lastBox || box) };
     const apply = () => svg.setAttribute("viewBox", `${view.x} ${view.y} ${view.w} ${view.h}`);
@@ -1231,6 +1250,81 @@
     drawTree($("askStage"), { focus: currentFocus() });
   }
 
+  // ---------- saving to a file ----------
+
+  // One SVG file: the tree as a picture that opens in any browser, with the answers
+  // packed inside it so the same file can be opened here again later.
+  const EXPORT_STYLE = `
+    .branch { fill: none; stroke: #a89c8e; stroke-width: 1.5; }
+    .marriage { stroke: #3d5a4c; stroke-width: 2; }
+    .marriage.apart { stroke-dasharray: 6 5; stroke: #a89c8e; }
+    .person rect { fill: #fffdf9; stroke: #e4dbcf; stroke-width: 1.5; }
+    .person.line rect { fill: #fbf7f0; stroke: #cfc3b3; }
+    .person.you rect { fill: #e3ebe5; stroke: #3d5a4c; stroke-width: 2; }
+    .person.pending rect { stroke-dasharray: .012 .0095; fill: none; }
+    .person .name { font: 14px Georgia, serif; fill: #2b2622; }
+    .person.pending .name, .person.unknown .name { fill: #7a7068; font-style: italic; }
+    .person .rel, .person .dates { font: 11px system-ui, sans-serif; fill: #7a7068; }
+    .person .sex { font: 14px system-ui, sans-serif; fill: #8f8274; }
+  `;
+
+  function encode(text) {
+    return btoa(unescape(encodeURIComponent(text)));
+  }
+
+  function decode(text) {
+    return decodeURIComponent(escape(atob(text)));
+  }
+
+  function saveFile() {
+    const holder = document.createElement("div");
+    const svg = drawTree(holder, {});
+    for (const e of svg.querySelectorAll(".reveal, .renamed, .grow, .fade")) e.classList.remove("reveal", "renamed", "grow", "fade");
+    for (const e of svg.querySelectorAll("[style]")) e.removeAttribute("style");
+    const [x, y, w, h] = svg.getAttribute("viewBox").split(" ").map(Number);
+    svg.setAttribute("width", Math.round(w));
+    svg.setAttribute("height", Math.round(h));
+
+    const back = document.createElementNS(SVG, "rect");
+    Object.entries({ x, y, width: w, height: h, fill: "#f6f1e9" }).forEach(([k, v]) => back.setAttribute(k, v));
+    svg.insertBefore(back, svg.firstChild);
+    const style = document.createElementNS(SVG, "style");
+    style.textContent = EXPORT_STYLE;
+    svg.insertBefore(style, svg.firstChild);
+    const data = document.createElementNS(SVG, "metadata");
+    data.id = "forebough-data";
+    data.textContent = encode(JSON.stringify({ app: "ForeBough", version: 1, state }));
+    svg.appendChild(data);
+
+    const text = '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(svg);
+    const you = P(state.root);
+    const name = ["ForeBough", you.last || you.first].filter(Boolean).join(" ") + ".svg";
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([text], { type: "image/svg+xml" }));
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  }
+
+  function openFile(file) {
+    file.text().then((text) => {
+      const m = text.match(/<metadata[^>]*id="forebough-data"[^>]*>([^<]+)<\/metadata>/);
+      let saved = null;
+      try {
+        saved = m && JSON.parse(decode(m[1].trim()));
+      } catch (e) {}
+      if (!saved || !saved.state || !saved.state.people) {
+        window.alert("This file has no ForeBough tree in it.");
+        return;
+      }
+      if (state && !window.confirm("Open this tree? The tree you have now is replaced.")) return;
+      state = saved.state;
+      history = [];
+      save();
+      state.done ? showDone() : showAsk();
+    });
+  }
+
   // ---------- storage ----------
 
   function save() {
@@ -1274,7 +1368,19 @@
     saveEdit();
   };
 
-  $("begin").onclick = () => start(pickedGens, $("lateral").checked);
+  let pickedOrder = "layers";
+  const ORDER_HINTS = {
+    layers: "Goes up one generation at a time, on both sides.",
+    F: "Finishes your father's family first, then your mother's.",
+    M: "Finishes your mother's family first, then your father's.",
+  };
+  function paintOrder() {
+    for (const b of $("order").children) b.classList.toggle("on", b.dataset.order === pickedOrder);
+    $("orderHint").textContent = ORDER_HINTS[pickedOrder];
+  }
+  for (const b of $("order").children) b.onclick = () => ((pickedOrder = b.dataset.order), paintOrder());
+  paintOrder();
+  $("begin").onclick = () => start(pickedGens, $("lateral").checked, pickedOrder);
   $("resume").onclick = () => (state.done ? showDone() : showAsk());
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || $("ask").hidden || $("edit").open) return;
@@ -1312,6 +1418,14 @@
   };
   $("qBack").onclick = back;
   $("restartAsk").onclick = restart;
+  $("saveAsk").onclick = saveFile;
+  $("doneSave").onclick = saveFile;
+  $("openFile").onclick = () => $("fileInput").click();
+  $("fileInput").onchange = () => {
+    const file = $("fileInput").files[0];
+    $("fileInput").value = "";
+    if (file) openFile(file);
+  };
   $("doneRestart").onclick = restart;
   $("doneBack").onclick = back;
   $("doneFit").onclick = () => $("doneStage").fit && $("doneStage").fit();

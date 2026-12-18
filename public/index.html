@@ -26,9 +26,18 @@
       <input type="checkbox" id="lateral" checked>
       <span><b>Spread out at the top</b><br><small>Also ask about the brothers and sisters of your oldest generation, with their partners and children.</small></span>
     </label>
+    <h2 class="gap">In what order?</h2>
+    <div class="seg three" id="order">
+      <button type="button" data-order="layers" class="on">Both sides together</button>
+      <button type="button" data-order="F">Father's side first</button>
+      <button type="button" data-order="M">Mother's side first</button>
+    </div>
+    <p class="hint" id="orderHint"></p>
   </div>
 
   <div class="actions">
+    <button id="openFile" class="ghost">Open a saved tree</button>
+    <input id="fileInput" type="file" accept=".svg,image/svg+xml" hidden>
     <button id="resume" class="ghost" hidden>Continue where I left off</button>
     <button id="begin" class="primary">Begin</button>
   </div>
@@ -60,7 +69,10 @@
       <p class="hint" id="qHint"></p>
       <button type="button" id="qSkip" class="link skip"></button>
     </div>
-    <button id="restartAsk" class="link">Start over</button>
+    <div class="row">
+      <button id="saveAsk" class="link">Save to file</button>
+      <button id="restartAsk" class="link">Start over</button>
+    </div>
   </div>
   <div class="stage" id="askStage"></div>
 </section>
@@ -75,6 +87,7 @@
       <button id="doneBack" class="ghost">Back</button>
       <button id="doneFit" class="ghost">Fit</button>
       <button id="donePrint" class="ghost">Print</button>
+      <button id="doneSave" class="ghost">Save file</button>
       <button id="doneRestart" class="primary">Start over</button>
     </div>
   </header>
