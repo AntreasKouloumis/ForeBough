@@ -53,6 +53,17 @@ function loginPage(wrong) {
   });
 }
 
+// UNLOCK_CODE holds the password visitors need, or OPEN to let everyone in,
+// or CLOSED to keep everyone out. LaunchWick's Access button sets it.
+function serve(request, env) {
+  return env.ASSETS.fetch(request).then((res) => {
+    const out = new Response(res.body, res);
+    out.headers.set("X-Robots-Tag", "noindex, nofollow");
+    out.headers.set("Cache-Control", "no-store");
+    return out;
+  });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -62,12 +73,15 @@ export default {
     }
     if (url.pathname === "/favicon.svg") return env.ASSETS.fetch(request);
 
-    const expected = await tokenFor(env.FOREBOUGH_PASSWORD || "");
+    const code = (env.UNLOCK_CODE || "").trim();
+    if (code.toUpperCase() === "OPEN") return serve(request, env);
+    const closed = !code || code.toUpperCase() === "CLOSED";
+    const expected = await tokenFor(code);
 
     if (url.pathname === "/login" && request.method === "POST") {
       const form = await request.formData();
       const given = await tokenFor(form.get("password") || "");
-      if (!env.FOREBOUGH_PASSWORD || given !== expected) return loginPage(true);
+      if (closed || given !== expected) return loginPage(true);
       return new Response(null, {
         status: 303,
         headers: {
@@ -77,14 +91,7 @@ export default {
       });
     }
 
-    if (!env.FOREBOUGH_PASSWORD || readCookie(request, COOKIE) !== expected) {
-      return loginPage(false);
-    }
-
-    const res = await env.ASSETS.fetch(request);
-    const out = new Response(res.body, res);
-    out.headers.set("X-Robots-Tag", "noindex, nofollow");
-    out.headers.set("Cache-Control", "no-store");
-    return out;
+    if (closed || readCookie(request, COOKIE) !== expected) return loginPage(false);
+    return serve(request, env);
   },
 };

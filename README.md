@@ -28,7 +28,7 @@ ForeBough is a static page in `public/` behind a small Cloudflare Worker in `src
 
 ```
 npx wrangler deploy                              # live on forebough.antreaskouloumis.com
-npx wrangler secret put FOREBOUGH_PASSWORD       # the password visitors need
+npx wrangler secret put UNLOCK_CODE              # a password, OPEN for everyone, or CLOSED
 npx wrangler delete forebough                    # take it offline
 ```
 
