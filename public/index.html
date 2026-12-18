@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>ForeBough</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<section id="setup" class="screen narrow">
+  <p class="brand"><img src="/favicon.svg" alt="">ForeBough</p>
+  <h1>Build your family tree, one question at a time</h1>
+  <p class="lead">Answer simple questions about your family. The tree fills in as you go, with you at the bottom.</p>
+
+  <div class="card">
+    <h2>How far back do you want to go?</h2>
+    <div class="depth">
+      <p class="depth-value"><b id="gensNum"></b> <span id="gensLabel"></span></p>
+      <input type="range" id="gens" min="1" max="7" step="1">
+      <div class="ticks"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span></div>
+    </div>
+    <label class="check gap">
+      <input type="checkbox" id="lateral" checked>
+      <span><b>Spread out at the top</b><br><small>Also ask about the brothers and sisters of your oldest generation, with their partners and children.</small></span>
+    </label>
+  </div>
+
+  <div class="actions">
+    <button id="resume" class="ghost" hidden>Continue where I left off</button>
+    <button id="begin" class="primary">Begin</button>
+  </div>
+</section>
+
+<section id="ask" class="screen split" hidden>
+  <div class="panel">
+    <div class="card qcard">
+      <div class="qtop">
+        <button type="button" id="qBack" class="link back">&larr; Back</button>
+        <p class="kicker" id="qNo"></p>
+      </div>
+      <h2 id="qText"></h2>
+      <form id="qForm" autocomplete="off">
+        <div id="qNameBox">
+          <div class="names">
+            <input id="qFirst" class="field" placeholder="First name">
+            <input id="qLast" class="field" placeholder="Surname">
+          </div>
+          <button type="button" id="qNickOpen" class="link small">+ Nickname</button>
+          <input id="qNick" class="field" placeholder="Nickname or call name">
+        </div>
+        <div id="qDate" class="date"></div>
+        <div id="qChips" class="chips"></div>
+        <input id="qNum" class="field" type="number">
+        <div id="qChoices" class="choices"></div>
+        <div id="qActions" class="qactions"></div>
+      </form>
+      <p class="hint" id="qHint"></p>
+      <button type="button" id="qSkip" class="link skip"></button>
+    </div>
+    <button id="restartAsk" class="link">Start over</button>
+  </div>
+  <div class="stage" id="askStage"></div>
+</section>
+
+<section id="done" class="screen full" hidden>
+  <header class="bar">
+    <div>
+      <p class="brand"><img src="/favicon.svg" alt="">ForeBough</p>
+      <h1 class="small">Your family tree</h1>
+    </div>
+    <div class="row">
+      <button id="doneBack" class="ghost">Back</button>
+      <button id="doneFit" class="ghost">Fit</button>
+      <button id="donePrint" class="ghost">Print</button>
+      <button id="doneRestart" class="primary">Start over</button>
+    </div>
+  </header>
+  <p class="tip">Drag to move, scroll to zoom, click a person to edit them.</p>
+  <div class="stage" id="doneStage"></div>
+</section>
+
+<dialog id="edit">
+  <form id="editForm" autocomplete="off">
+    <p class="kicker" id="editRel"></p>
+    <h2 id="editTitle"></h2>
+    <div class="names">
+      <label class="lbl">First name<input id="eFirst" class="field"></label>
+      <label class="lbl">Surname<input id="eLast" class="field"></label>
+    </div>
+    <label class="lbl">Nickname or call name<input id="eNick" class="field" placeholder="Optional"></label>
+    <div id="eSexBox">
+      <p class="lbl">Sex</p>
+      <div id="eSex" class="seg">
+        <button type="button" data-sex="M">Man</button>
+        <button type="button" data-sex="F">Woman</button>
+      </div>
+    </div>
+    <p class="lbl">Born</p>
+    <div id="eBorn" class="date"></div>
+    <p class="lbl">Died</p>
+    <div id="eDied" class="date"></div>
+    <div class="row">
+      <button type="button" id="eCancel" class="ghost">Cancel</button>
+      <span class="grow"></span>
+      <button type="submit" class="primary">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="/forebough.js"></script>
+</body>
+</html>

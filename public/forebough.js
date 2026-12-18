@@ -1,0 +1,1302 @@
+(() => {
+  const STORE = "forebough_state_v2";
+  const OLD_STORE = "lineage_state_v2";
+  const GEN_LABELS = ["Parents", "Grandparents", "Great-grandparents", "Great-great-grandparents", "3x great-grandparents", "4x great-grandparents", "5x great-grandparents"];
+  const ORDINALS = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
+
+  const $ = (id) => document.getElementById(id);
+  let state = null;
+  let history = [];
+  let pickedGens = 2;
+
+  // ---------- data ----------
+
+  function fresh(gens, lateral) {
+    return { gens, lateral, people: {}, couples: {}, queue: [], next: 1, root: null, asked: 0, done: false };
+  }
+
+  function addPerson(props) {
+    const id = "p" + state.next++;
+    state.people[id] = { id, first: "", last: "", nick: "", born: null, died: null, sex: null, unknown: false, kind: "line", gen: 0, path: "", parents: null, families: [], ...props };
+    return id;
+  }
+
+  function addCouple(a, b) {
+    const id = "c" + state.next++;
+    state.couples[id] = { id, a, b, children: [], apart: false };
+    P(a).families.push(id);
+    P(b).families.push(id);
+    return id;
+  }
+
+  const P = (id) => state.people[id];
+  const C = (id) => state.couples[id];
+
+  const known = (id) => !!(P(id).first || P(id).last);
+  const isLine = (id) => P(id).kind === "line" || P(id).kind === "you";
+  const isLineCouple = (cid) => C(cid).children.some(isLine);
+
+  function marriedName(id) {
+    const p = P(id);
+    if (p.sex !== "F") return "";
+    for (const cid of [...p.families].reverse()) {
+      const c = C(cid);
+      if (c.apart || c.partner) continue;
+      const husband = P(c.a === id ? c.b : c.a);
+      if (husband.sex === "M" && husband.last && husband.last !== p.last) return husband.last;
+      return "";
+    }
+    return "";
+  }
+
+  function nameOf(id) {
+    const p = P(id);
+    const nick = p.nick ? "\u201c" + p.nick + "\u201d" : "";
+    const full = [p.first, nick, p.last, marriedName(id)].filter(Boolean).join(" ");
+    if (full) return full;
+    return p.unknown ? "Unknown" : "?";
+  }
+
+  function firstOf(id) {
+    return P(id).first || nameOf(id);
+  }
+
+  function possessive(id) {
+    const n = firstOf(id);
+    return n.endsWith("s") ? n + "'" : n + "'s";
+  }
+
+  function fatherOf(cid) {
+    const c = C(cid);
+    return [c.a, c.b].find((id) => P(id).sex === "M") || null;
+  }
+
+  function ordinal(i) {
+    return ORDINALS[i - 1] || i + "th";
+  }
+
+  function greats(n) {
+    if (n <= 0) return "";
+    if (n === 1) return "great-";
+    if (n === 2) return "great-great-";
+    return n + "x great-";
+  }
+
+  function opposite(sex) {
+    return sex === "M" ? "F" : sex === "F" ? "M" : null;
+  }
+
+  function relation(id) {
+    const p = P(id);
+    const pick = (m, f, either) => (p.sex === "M" ? m : p.sex === "F" ? f : either);
+
+    if (p.kind === "you") return "You";
+    if (p.kind === "line") {
+      const base = p.path.endsWith("F") ? "father" : "mother";
+      const g = p.path.length;
+      if (g === 1) return "Your " + base;
+      const side = p.path[0] === "F" ? "paternal " : "maternal ";
+      return "Your " + side + greats(g - 2) + "grand" + base;
+    }
+    if (p.kind === "sib" || p.kind === "half") {
+      const half = p.kind === "half" ? "half-" : "";
+      if (p.gen === 0) return "Your " + half + pick("brother", "sister", "sibling");
+      return "Your " + greats(p.gen - 1) + half + pick("uncle", "aunt", "aunt or uncle");
+    }
+    if (p.kind === "spouse") {
+      const c = C(p.families[0]);
+      const anchor = c.a;
+      if (isLine(anchor) || P(anchor).families[0] !== c.id) return "Partner of " + firstOf(anchor);
+      const word = pick("husband", "wife", "partner");
+      return (c.apart ? "Former " + word : word[0].toUpperCase() + word.slice(1)) + " of " + firstOf(anchor);
+    }
+    if (p.kind === "kid") {
+      if (p.gen === -1) return "Your " + pick("nephew", "niece", "niece or nephew");
+      if (p.gen === 0) return "Your cousin";
+      if (p.gen === 1) return "Your parent's cousin";
+      return "A cousin";
+    }
+    return "";
+  }
+
+  function shortRelation(id) {
+    const r = relation(id);
+    if (!r.startsWith("Your ")) return r;
+    const s = r.slice(5);
+    return s[0].toUpperCase() + s.slice(1);
+  }
+
+  // ---------- the interview ----------
+
+  function start(gens, lateral) {
+    state = fresh(gens, lateral);
+    history = [];
+    state.root = addPerson({ kind: "you" });
+    state.queue = [{ t: "you", pid: state.root }];
+    save();
+    showAsk();
+  }
+
+  function ascend(id) {
+    const p = P(id);
+    if (!known(id)) return { front: [], back: [] };
+    if (p.gen >= state.gens) {
+      if (!state.lateral || p.kind !== "line") return { front: [], back: [] };
+      // the oldest generation: no parents asked, only their brothers and sisters,
+      // hung under a hidden couple so the layout treats them as siblings
+      const f = addPerson({ kind: "hidden", sex: "M", last: p.last, gen: p.gen + 1 });
+      const m = addPerson({ kind: "hidden", sex: "F", gen: p.gen + 1 });
+      const c = addCouple(f, m);
+      C(c).hidden = true;
+      C(c).children.push(id);
+      p.parents = c;
+      return { front: [{ t: "any", cid: c, focal: id, what: "sib" }], back: [] };
+    }
+    const f = addPerson({ kind: "line", sex: "M", gen: p.gen + 1, path: p.path + "F" });
+    const m = addPerson({ kind: "line", sex: "F", gen: p.gen + 1, path: p.path + "M" });
+    const c = addCouple(f, m);
+    C(c).children.push(id);
+    p.parents = c;
+    const front = [
+      { t: "parent", pid: f, of: id, role: "father" },
+      { t: "parent", pid: m, of: id, role: "mother" },
+      { t: "together", cid: c },
+      { t: "any", cid: c, focal: id, what: "sib" },
+      { t: "later", cid: c, who: [f, m] },
+    ];
+    return { front, back: [{ t: "ascend", pid: f }, { t: "ascend", pid: m }] };
+  }
+
+  // tasks that are worked out without asking anything
+  function settle() {
+    for (;;) {
+      const task = state.queue[0];
+      if (!task) break;
+      if (task.t === "ascend") {
+        state.queue.shift();
+        const r = ascend(task.pid);
+        state.queue = [...r.front, ...state.queue, ...r.back];
+      } else if (task.t === "later") {
+        state.queue.shift();
+        const front = C(task.cid).apart ? task.who.filter(known).map((pid) => ({ t: "newPartner", pid, from: task.cid })) : [];
+        state.queue = [...front, ...state.queue];
+      } else if (task.t === "born" && P(task.pid).born) {
+        state.queue.shift();
+      } else if (task.t === "together" && !(known(C(task.cid).a) && known(C(task.cid).b))) {
+        state.queue.shift();
+      } else break;
+    }
+    if (!state.queue.length && state.deferred && state.deferred.length) {
+      state.queue = state.deferred.map((t) => ({ ...t, revisit: true }));
+      state.deferred = [];
+      return settle();
+    }
+    if (!state.queue.length && !state.birthsAsked) {
+      state.birthsAsked = true;
+      const order = (gen) => (gen < 0 ? 0.5 : gen);
+      const people = Object.values(state.people)
+        .filter((p) => known(p.id) && !p.born && p.kind !== "hidden")
+        .sort((a, b) => order(a.gen) - order(b.gen) || parseInt(a.id.slice(1), 10) - parseInt(b.id.slice(1), 10));
+      state.queue = people.map((p, i) => ({ t: "born", pid: p.id, i: i + 1, n: people.length }));
+    }
+    state.done = state.queue.length === 0;
+  }
+
+  function setName(id, value) {
+    const p = P(id);
+    p.first = value ? value.first : "";
+    p.last = value ? value.last : "";
+    p.nick = value ? value.nick : "";
+    p.unknown = !value;
+    if (value && value.sex) p.sex = value.sex;
+  }
+
+  // one more brother, sister or child in the list being filled in
+  function addListed(task) {
+    const c = C(task.cid);
+    let id;
+    if (task.what === "sib") {
+      id = addPerson({ kind: "sib", gen: P(task.focal).gen, parents: task.cid });
+    } else {
+      id = addPerson({ kind: isLine(c.a) ? "half" : "kid", gen: P(c.a).gen - 1, parents: task.cid });
+    }
+    c.children.push(id);
+    return id;
+  }
+
+  function later() {
+    history.push(JSON.stringify(state));
+    const task = state.queue.shift();
+    state.deferred = state.deferred || [];
+    state.deferred.push(task);
+    state.asked++;
+    settle();
+    save();
+    state.done ? showDone() : showAsk();
+  }
+
+  function answer(value) {
+    history.push(JSON.stringify(state));
+    const task = state.queue.shift();
+    const front = [];
+
+    // a direct ancestor named in the second round still gets their own parents asked
+    if (task.revisit && task.t === "parent" && value) {
+      const cid = P(task.of).parents;
+      const c = C(cid);
+      const other = c.a === task.pid ? c.b : c.a;
+      if (!c.asked && known(other)) front.push({ t: "together", cid }, { t: "later", cid, who: [c.a, c.b] });
+      front.push({ t: "ascend", pid: task.pid });
+    }
+
+    switch (task.t) {
+      case "you":
+      case "parent":
+      case "kid":
+        setName(task.pid, value);
+        if (task.t === "you") state.queue.push({ t: "ascend", pid: task.pid });
+        break;
+
+      case "sib":
+        setName(task.pid, value);
+        if (value && (task.revisit || task.n)) front.push({ t: "spouse", pid: task.pid });
+        break;
+
+      case "any":
+      case "more": {
+        const ids = task.ids || [];
+        if (value === "yes") {
+          const id = addListed(task);
+          front.push(
+            task.what === "sib"
+              ? { t: "sib", pid: id, focal: task.focal, i: ids.length + 1 }
+              : { t: "kid", pid: id, cid: task.cid, i: ids.length + 1 },
+            { ...task, t: "more", ids: [...ids, id] }
+          );
+        } else {
+          C(task.cid).listDone = true;
+          if (task.what === "sib") for (const id of ids) if (known(id)) front.push({ t: "spouse", pid: id });
+        }
+        break;
+      }
+
+      case "together":
+        C(task.cid).apart = value === "no";
+        C(task.cid).asked = true;
+        break;
+
+      case "sibs": {
+        const c = C(task.cid);
+        const focal = P(task.focal);
+        for (let i = 1; i <= value; i++) {
+          const s = addPerson({ kind: "sib", gen: focal.gen, parents: task.cid });
+          c.children.push(s);
+          front.push({ t: "sib", pid: s, focal: task.focal, i, n: value });
+        }
+        break;
+      }
+
+      case "count": {
+        const c = C(task.cid);
+        const focal = P(task.focal);
+        const extra = Math.max(0, value - 1);
+        for (let i = 1; i <= extra; i++) {
+          const s = addPerson({ kind: "sib", gen: focal.gen, parents: task.cid });
+          c.children.push(s);
+          front.push({ t: "sib", pid: s, focal: task.focal, i, n: extra });
+        }
+        break;
+      }
+
+      case "spouse":
+        P(task.pid).spouseAsked = true;
+        if (value) {
+          const s = P(task.pid);
+          const sp = addPerson({ kind: "spouse", gen: s.gen, sex: opposite(s.sex), first: value.first, last: value.last, nick: value.nick });
+          const c = addCouple(s.id, sp);
+          front.push({ t: "together", cid: c }, { t: "any", cid: c, what: "kid" }, { t: "later", cid: c, who: [s.id] });
+        }
+        break;
+
+      case "newPartner":
+        if (value) {
+          const s = P(task.pid);
+          const np = addPerson({ kind: "spouse", gen: s.gen, sex: opposite(s.sex), first: value.first, last: value.last, nick: value.nick });
+          const c = addCouple(s.id, np);
+          C(c).partner = true;
+          front.push({ t: "any", cid: c, what: "kid" }, { t: "newPartner", pid: s.id, again: true });
+        }
+        break;
+
+      case "born":
+        P(task.pid).born = value;
+        P(task.pid).bornUnknown = !value;
+        break;
+
+      case "kids": {
+        const c = C(task.cid);
+        const kind = isLine(c.a) ? "half" : "kid";
+        const gen = P(c.a).gen - 1;
+        for (let i = 1; i <= value; i++) {
+          const k = addPerson({ kind, gen, parents: task.cid });
+          c.children.push(k);
+          front.push({ t: "kid", pid: k, cid: task.cid, i, n: value });
+        }
+        break;
+      }
+    }
+
+    state.queue = [...front, ...state.queue];
+    state.asked++;
+    settle();
+    save();
+    state.done ? showDone() : showAsk();
+  }
+
+  function back() {
+    if (!history.length) return;
+    state = JSON.parse(history.pop());
+    save();
+    showAsk();
+  }
+
+  function coupleNames(cid) {
+    const c = C(cid);
+    const names = [c.a, c.b].filter(known).map(firstOf);
+    return names.length ? names.join(" and ") : null;
+  }
+
+  // "your grandfather Andreas", "Eleni's husband Petros", "you"
+  function who(id) {
+    if (id === state.root) return "you";
+    const p = P(id);
+    const name = firstOf(id);
+    if (p.kind === "spouse") {
+      const c = C(p.families[0]);
+      const anchor = c.a;
+      const word = p.sex === "M" ? "husband" : p.sex === "F" ? "wife" : "partner";
+      const role = isLine(anchor) || P(anchor).families[0] !== c.id ? "partner" : c.apart ? "former " + word : word;
+      const owner = anchor === state.root ? "your" : possessive(anchor);
+      return `${owner} ${role} ${name}`;
+    }
+    const rel = relation(id);
+    if (!rel.startsWith("Your ")) return name;
+    return "your " + rel.slice(5).replace(/^(paternal|maternal) /, "") + " " + name;
+  }
+
+  function describe(task) {
+    const isYou = (id) => id === state.root;
+    const surnameFrom = (cid) => (fatherOf(cid) ? P(fatherOf(cid)).last : "");
+
+    if (task.t === "you") {
+      return { text: "What is your name?", hint: "You will be at the bottom of the tree.", type: "name", sex: ["Man", "Woman"] };
+    }
+    if (task.t === "parent") {
+      const text = isYou(task.of) ? `Who is your ${task.role}?` : `Who is the ${task.role} of ${who(task.of)}?`;
+      const last = task.role === "father" ? P(task.of).last : "";
+      return { text, hint: relation(task.pid), type: "name", last, skip: "Nobody knows" };
+    }
+    if (task.t === "together") {
+      const c = C(task.cid);
+      return {
+        text: isYou(c.a) || isYou(c.b)
+          ? `Did you and ${who(isYou(c.a) ? c.b : c.a)} stay together?`
+          : `Did ${who(c.a)} and ${P(c.b).kind === "spouse" ? firstOf(c.b) : who(c.b)} stay together?`,
+        hint: "Pick no if either of them later had a new partner or children with someone else.",
+        type: "choice",
+        choices: [
+          { label: "Yes", value: "yes" },
+          { label: "No, they separated", value: "no" },
+        ],
+      };
+    }
+    if (task.t === "count") {
+      const c = C(task.cid);
+      const names = known(c.a) && known(c.b) ? `${who(c.a)} and ${who(c.b)}` : coupleNames(task.cid);
+      let text;
+      if (isYou(task.focal)) text = "How many children did your parents have together, including you?";
+      else if (names) text = `How many children did ${names} have together, including ${who(task.focal)}?`;
+      else text = `How many brothers and sisters did ${who(task.focal)} have? Count ${firstOf(task.focal)} too.`;
+      return { text, hint: "Count everyone, also those who passed away.", type: "number", min: 1, value: 1, skip: "Nobody knows" };
+    }
+    if (task.t === "any" || task.t === "more") {
+      const c = C(task.cid);
+      const yes = task.t === "any" ? "Yes" : "Add another";
+      const no = task.t === "any" ? "No" : "That's everyone";
+      let text;
+      if (task.what === "sib") {
+        if (task.t === "any") text = isYou(task.focal) ? "Do you have brothers or sisters?" : `Did ${who(task.focal)} have brothers or sisters?`;
+        else text = isYou(task.focal) ? "Do you have another brother or sister?" : `Did ${who(task.focal)} have another brother or sister?`;
+      } else {
+        text = task.t === "any"
+          ? `Did ${who(c.a)} and ${firstOf(c.b)} have children together?`
+          : `Did ${who(c.a)} and ${firstOf(c.b)} have another child?`;
+      }
+      return {
+        text,
+        hint: task.t === "any" ? "Include those who passed away." : "",
+        type: "choice",
+        choices: [
+          { label: yes, value: "yes" },
+          { label: no, value: "no" },
+        ],
+      };
+    }
+    if (task.t === "sibs") {
+      const name = firstOf(task.focal);
+      return {
+        text: `How many brothers and sisters did ${who(task.focal)} have?`,
+        hint: `Do not count ${name}, and count those who passed away.`,
+        type: "number",
+        min: 0,
+        value: 0,
+        skip: "Nobody knows",
+      };
+    }
+    if (task.t === "sib") {
+      const which = task.n > 1 ? ordinal(task.i) + " " : !task.n && task.i > 1 ? "next " : "";
+      const text = isYou(task.focal)
+        ? `What is the name of your ${which}brother or sister?`
+        : `What is the name of the ${which}brother or sister of ${who(task.focal)}?`;
+      return {
+        text,
+        hint: task.n > 1 ? `${task.i} of ${task.n}` : "",
+        type: "name",
+        last: surnameFrom(P(task.pid).parents),
+        sex: ["Brother", "Sister"],
+        skip: "Nobody knows",
+      };
+    }
+    if (task.t === "spouse") {
+      return { text: `Who did ${who(task.pid)} marry?`, hint: "", type: "name", last: "", none: "No one", skip: true };
+    }
+    if (task.t === "newPartner") {
+      const from = task.from ? C(task.from) : null;
+      const ex = from ? (from.a === task.pid ? from.b : from.a) : null;
+      const text = task.again
+        ? `Did ${who(task.pid)} have another partner after that?`
+        : `Did ${who(task.pid)} have a new partner after ${firstOf(ex)}?`;
+      return { text, hint: "Married or not. Only someone they had children with or married.", type: "name", last: "", none: "Nobody", skip: true };
+    }
+    if (task.t === "kids") {
+      const c = C(task.cid);
+      return { text: `How many children did ${who(c.a)} and ${firstOf(c.b)} have together?`, hint: "", type: "number", min: 0, value: 0, skip: "Nobody knows" };
+    }
+    if (task.t === "kid") {
+      const c = C(task.cid);
+      const which = task.n > 1 ? ordinal(task.i) + " " : !task.n && task.i > 1 ? "next " : "";
+      return {
+        text: `What is the name of the ${which}child of ${who(c.a)} and ${firstOf(c.b)}?`,
+        hint: task.n > 1 ? `${task.i} of ${task.n}` : "",
+        type: "name",
+        last: surnameFrom(task.cid),
+        sex: ["Son", "Daughter"],
+        skip: "Nobody knows",
+      };
+    }
+    if (task.t === "born") {
+      const text = isYou(task.pid) ? "When were you born?" : `When was ${who(task.pid)} born?`;
+      const hint = "Only the year is fine.";
+      return { text, hint, type: "date", skip: "Nobody knows", phase: `Birthdays \u00b7 ${task.i} of ${task.n}` };
+    }
+    return { text: "", hint: "", type: "name" };
+  }
+
+  function currentFocus() {
+    const task = state.queue[0];
+    if (!task) return new Set();
+    if (task.pid) return new Set([task.pid]);
+    if (task.focal && task.t === "sibs") return new Set([task.focal]);
+    if (task.cid) return new Set([C(task.cid).a, C(task.cid).b]);
+    return new Set();
+  }
+
+  // ---------- layout ----------
+
+  const GAP = 1.25;
+  const KID_GAP = 1.1;
+
+  function contour(nodes) {
+    const rows = new Map();
+    for (const n of nodes) {
+      const r = rows.get(n.row);
+      if (!r) rows.set(n.row, { l: n.x, r: n.x });
+      else {
+        r.l = Math.min(r.l, n.x);
+        r.r = Math.max(r.r, n.x);
+      }
+    }
+    return rows;
+  }
+
+  function shift(nodes, dx) {
+    for (const n of nodes) n.x += dx;
+    return nodes;
+  }
+
+  function clearance(left, right) {
+    const L = contour(left);
+    const R = contour(right);
+    let dx = -Infinity;
+    for (const [row, r] of R) {
+      const l = L.get(row);
+      if (l) dx = Math.max(dx, l.r + GAP - r.l);
+    }
+    if (dx === -Infinity) {
+      const maxL = Math.max(...left.map((n) => n.x));
+      const minR = Math.min(...right.map((n) => n.x));
+      dx = maxL + GAP - minR;
+    }
+    return dx;
+  }
+
+  // a person with partners placed at the given offsets, and their children below
+  function partnersBlock(id, couples, offsets) {
+    const p = P(id);
+    const nodes = [{ id, x: 0, row: p.gen }];
+    const groups = [];
+    couples.forEach((cid, i) => {
+      const c = C(cid);
+      const x = offsets[i];
+      nodes.push({ id: c.a === id ? c.b : c.a, x, row: p.gen });
+      if (c.children.length) groups.push({ mid: x / 2, kids: c.children });
+    });
+    groups.sort((a, b) => a.mid - b.mid);
+    let edge = -Infinity;
+    for (const g of groups) {
+      const w = (g.kids.length - 1) * KID_GAP;
+      const left = Math.max(g.mid - w / 2, edge + KID_GAP);
+      g.kids.forEach((k, i) => nodes.push({ id: k, x: left + i * KID_GAP, row: p.gen - 1 }));
+      edge = left + w;
+    }
+    return nodes;
+  }
+
+  function familyBlock(id) {
+    const couples = P(id).families;
+    const offsets = couples.map((_, i) => (i === 0 ? GAP : -i * GAP));
+    return partnersBlock(id, couples, offsets);
+  }
+
+  function lineBlock(id, side) {
+    const others = P(id).families.filter((cid) => !isLineCouple(cid));
+    const dir = side === "right" ? 1 : -1;
+    return partnersBlock(id, others, others.map((_, i) => dir * (i + 1) * GAP));
+  }
+
+  function siblingGroup(id, side) {
+    const p = P(id);
+    const sibs = p.parents ? C(p.parents).children.filter((c) => c !== id) : [];
+    let order;
+    if (side === "left") order = [...sibs, id];
+    else if (side === "right") order = [id, ...sibs];
+    else {
+      const half = Math.floor(sibs.length / 2);
+      order = [...sibs.slice(0, half), id, ...sibs.slice(half)];
+    }
+    let all = [];
+    for (const s of order) {
+      const block = s === id ? lineBlock(id, side) : familyBlock(s);
+      if (all.length) shift(block, clearance(all, block));
+      all = all.concat(block);
+    }
+    const top = contour(all).get(p.gen);
+    return shift(all, -(top.l + top.r) / 2);
+  }
+
+  function ancestorBlock(id, side) {
+    const p = P(id);
+    const group = siblingGroup(id, side);
+    if (!p.parents || !isLine(id) || C(p.parents).hidden) return group;
+
+    const c = C(p.parents);
+    const dad = ancestorBlock(c.a, "left");
+    const mom = ancestorBlock(c.b, "right");
+    shift(dad, -dad.find((n) => n.id === c.a).x);
+    shift(mom, -mom.find((n) => n.id === c.b).x);
+
+    const G = contour(group);
+    const D = contour(dad);
+    const M = contour(mom);
+
+    let spread = 0;
+    for (const [row, d] of D) {
+      const g = G.get(row);
+      if (g) spread = Math.max(spread, d.r + GAP - g.l - 0.5);
+    }
+    for (const [row, m] of M) {
+      const g = G.get(row);
+      if (g) spread = Math.max(spread, g.r + GAP - m.l - 0.5);
+    }
+    let need = 0;
+    for (const [row, d] of D) {
+      const m = M.get(row);
+      if (m) need = Math.max(need, d.r - m.l + GAP);
+    }
+    spread = Math.max(spread, (need - 1) / 2);
+
+    shift(dad, -0.5 - spread);
+    shift(mom, 0.5 + spread);
+    return group.concat(dad, mom);
+  }
+
+  // ---------- drawing ----------
+
+  const SVG = "http://www.w3.org/2000/svg";
+  const UNIT = 158;
+  const CARD_W = 142;
+  const CARD_H = 72;
+  const ROW_H = 210;
+
+  function el(tag, attrs, parent) {
+    const e = document.createElementNS(SVG, tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+
+  function clip(text, max) {
+    return text.length > max ? text.slice(0, max - 1) + "\u2026" : text;
+  }
+
+  const STEP = 0.15;
+
+  function nameLines(id) {
+    const p = P(id);
+    const full = nameOf(id);
+    if (full.length <= 17 || !known(id)) return [full];
+    const nick = p.nick ? "\u201c" + p.nick + "\u201d" : "";
+    const upper = [p.first, nick].filter(Boolean).join(" ");
+    const lower = [p.last, marriedName(id)].filter(Boolean).join(" ");
+    return upper && lower ? [upper, lower] : [full];
+  }
+
+  function drawTree(stage, opts) {
+    const nodes = ancestorBlock(state.root, "root");
+    const pos = new Map(nodes.map((n) => [n.id, n]));
+    const top = Math.max(...nodes.map((n) => n.row));
+    const bottom = Math.min(...nodes.map((n) => n.row));
+    const X = (id) => pos.get(id).x * UNIT;
+    const Y = (id) => (top - pos.get(id).row) * ROW_H;
+    const focus = opts.focus || new Set();
+
+    // first draw on a stage grows the whole tree from the bottom up,
+    // after that only what is new gets revealed
+    const before = stage.seen;
+    const seen = new Map();
+    const delayFor = (row) => (before ? 0 : (row - bottom) * STEP);
+
+    stage.innerHTML = "";
+    const svg = el("svg", { xmlns: SVG }, stage);
+    const world = el("g", {}, svg);
+    const lines = el("g", {}, world);
+    const cards = el("g", {}, world);
+
+    function line(tag, key, attrs, row, cls) {
+      const isNew = !before || !before.has(key);
+      seen.set(key, true);
+      const e = el(tag, { ...attrs, class: cls }, lines);
+      if (isNew) {
+        if (!cls.includes("apart")) e.setAttribute("pathLength", 1);
+        e.classList.add(cls.includes("apart") ? "fade" : "grow");
+        e.style.setProperty("--d", Math.max(0, delayFor(row) - 0.1) + "s");
+      }
+      return e;
+    }
+
+    for (const c of Object.values(state.couples)) {
+      if (c.hidden) {
+        // siblings of the oldest generation share a bar without parents above it
+        const kids = c.children.filter((k) => pos.has(k));
+        if (kids.length < 2) continue;
+        const xs = kids.map(X);
+        const kidTop = Y(kids[0]) - CARD_H / 2;
+        const barY = kidTop - 40;
+        const row = pos.get(kids[0]).row;
+        line("path", "h" + c.id + ":" + kids.length, { d: `M${Math.min(...xs)} ${barY} H${Math.max(...xs)}` }, row, "branch");
+        kids.forEach((k, i) => line("path", "k" + c.id + ":" + k, { d: `M${xs[i]} ${barY} V${kidTop}` }, row, "branch"));
+        continue;
+      }
+      if (!pos.has(c.a) || !pos.has(c.b)) continue;
+      const left = X(c.a) < X(c.b) ? c.a : c.b;
+      const right = left === c.a ? c.b : c.a;
+      const y = Y(c.a);
+      const row = pos.get(c.a).row;
+      line("line", "m" + c.id + (c.apart ? "x" : ""), { x1: X(left) + CARD_W / 2, y1: y, x2: X(right) - CARD_W / 2, y2: y }, row, "marriage" + (c.apart ? " apart" : ""));
+
+      const kids = c.children.filter((k) => pos.has(k));
+      if (!kids.length) continue;
+      const mid = (X(c.a) + X(c.b)) / 2;
+      const kidTop = Y(kids[0]) - CARD_H / 2;
+      const barY = (y + kidTop) / 2;
+      const xs = kids.map(X);
+      const lo = Math.min(mid, ...xs);
+      const hi = Math.max(mid, ...xs);
+      line("path", "s" + c.id + ":" + kids.length, { d: `M${mid} ${y} V${barY}` }, row, "branch");
+      if (hi > lo) {
+        line("path", "bl" + c.id + ":" + kids.length, { d: `M${mid} ${barY} H${lo}` }, row, "branch");
+        line("path", "br" + c.id + ":" + kids.length, { d: `M${mid} ${barY} H${hi}` }, row, "branch");
+      }
+      kids.forEach((k, i) => line("path", "k" + c.id + ":" + k, { d: `M${xs[i]} ${barY} V${kidTop}` }, pos.get(k).row, "branch"));
+    }
+
+    for (const n of nodes) {
+      const p = P(n.id);
+      const label = nameOf(n.id);
+      const stamp = label + "|" + p.nick + "|" + yearsOf(n.id) + "|" + p.sex;
+      const cls = ["person", p.kind];
+      if (!known(n.id) && !p.unknown) cls.push("pending");
+      if (p.unknown) cls.push("unknown");
+      if (focus.has(n.id)) cls.push("current");
+
+      const was = before ? before.get(n.id) : undefined;
+      if (was === undefined) cls.push("reveal");
+      else if (was !== stamp) cls.push("renamed");
+      seen.set(n.id, stamp);
+
+      const g = el("g", { class: cls.join(" "), transform: `translate(${X(n.id)} ${Y(n.id)})` }, cards);
+      g.dataset.id = n.id;
+      g.style.setProperty("--d", delayFor(n.row) + "s");
+      const body = el("g", { class: "body" }, g);
+      el("rect", { x: -CARD_W / 2, y: -CARD_H / 2, width: CARD_W, height: CARD_H, rx: 9, pathLength: 1 }, body);
+      const lines = nameLines(n.id);
+      const top = lines.length === 2 ? -15 : -8;
+      lines.forEach((text, i) => {
+        const t = el("text", { class: "name", x: 0, y: top + i * 15, "text-anchor": "middle" }, body);
+        t.textContent = clip(text, 26);
+        if (text.length > 17) t.style.fontSize = Math.max(10.5, (14 * 17) / Math.min(text.length, 26)) + "px";
+      });
+      const relY = lines.length === 2 ? 15 : 9;
+      const rel = el("text", { class: "rel", x: 0, y: relY, "text-anchor": "middle" }, body);
+      rel.textContent = clip(shortRelation(n.id), 30);
+      const mark = el("text", { class: "sex" + (p.sex ? "" : " unset") + (fixedSex(n.id) ? "" : " flip"), x: CARD_W / 2 - 9, y: -CARD_H / 2 + 15, "text-anchor": "middle" }, body);
+      mark.textContent = p.sex === "M" ? "\u2642" : p.sex === "F" ? "\u2640" : "?";
+      const years = yearsOf(n.id);
+      if (years) el("text", { class: "dates", x: 0, y: relY + 14, "text-anchor": "middle" }, body).textContent = years;
+      const title = el("title", {}, g);
+      title.textContent = label + " \u00b7 " + relation(n.id);
+    }
+    stage.seen = seen;
+    drawProgress(stage);
+
+    svg.addEventListener("click", (e) => {
+      if (svg.dataset.moved) return;
+      const g = e.target.closest(".person");
+      if (!g || g.classList.contains("pending")) return;
+      if (e.target.classList.contains("flip")) {
+        const p = P(g.dataset.id);
+        return applyEdit(g.dataset.id, { sex: p.sex === "M" ? "F" : "M" });
+      }
+      openEdit(g.dataset.id);
+    });
+
+    const xs = nodes.map((n) => X(n.id));
+    const ys = nodes.map((n) => Y(n.id));
+    const pad = 40;
+    const box = {
+      x: Math.min(...xs) - CARD_W / 2 - pad,
+      y: Math.min(...ys) - CARD_H / 2 - pad,
+      w: Math.max(...xs) - Math.min(...xs) + CARD_W + pad * 2,
+      h: Math.max(...ys) - Math.min(...ys) + CARD_H + pad * 2,
+    };
+    const view = { ...(stage.lastBox || box) };
+    const apply = () => svg.setAttribute("viewBox", `${view.x} ${view.y} ${view.w} ${view.h}`);
+    apply();
+    if (stage.lastBox) glide(view, box, apply);
+    stage.lastBox = box;
+
+    enablePanZoom(svg, view, apply);
+    stage.fit = () => glide(view, box, apply);
+    return svg;
+  }
+
+  // how much of the tree is filled in: name, surname, man or woman and birthday
+  // for everyone in it; "nobody knows" counts as filled
+  // rough family sizes, used to guess the people not asked about yet
+  const SIBLINGS = 2;
+  const MARRIED = 0.8;
+  const CHILDREN = 2;
+  const SIBLING_BLOCK = SIBLINGS * (1 + MARRIED * (1 + CHILDREN));
+
+  function siblingsAsked(gen) {
+    return gen < state.gens || (gen === state.gens && state.lateral);
+  }
+
+  // a direct ancestor who has not come up yet, with their own ancestors above
+  function emptySlot(gen) {
+    let n = 1 + (siblingsAsked(gen) ? SIBLING_BLOCK : 0);
+    if (gen < state.gens) n += 2 * emptySlot(gen + 1);
+    return n;
+  }
+
+  function stillToCome() {
+    if (state.birthsAsked) return 0;
+    let n = 0;
+    for (const p of Object.values(state.people)) {
+      if (isLine(p.id)) {
+        const listed = p.parents && C(p.parents).listDone;
+        if (siblingsAsked(p.gen) && !listed) n += SIBLING_BLOCK;
+        if (!p.unknown && p.gen < state.gens && !p.parents) n += 2 * emptySlot(p.gen + 1);
+      } else if (p.kind === "sib" && !p.unknown && !p.spouseAsked) {
+        n += MARRIED * (1 + CHILDREN);
+      } else if (p.kind === "spouse" && !C(p.families[0]).listDone) {
+        n += CHILDREN;
+      }
+    }
+    return n;
+  }
+
+  // filled in so far, out of the whole tree the chosen generations will make:
+  // name, surname, man or woman and birthday for everyone, "nobody knows" counts as filled
+  function completeness() {
+    let have = 0;
+    let total = stillToCome() * 4;
+    for (const p of Object.values(state.people)) {
+      if (p.kind === "hidden") continue;
+      total += 4;
+      if (p.first || p.unknown) have++;
+      if (p.last || p.unknown) have++;
+      if (p.sex) have++;
+      if (p.born || p.bornUnknown || p.unknown) have++;
+    }
+    return total ? Math.round((have / total) * 100) : 0;
+  }
+
+  function drawProgress(stage) {
+    const pct = completeness();
+    const box = document.createElement("div");
+    box.className = "progress";
+    box.innerHTML = `<span>Tree ${pct}% filled in</span><div class="track"><div class="fill"></div></div>`;
+    stage.appendChild(box);
+    const fill = box.querySelector(".fill");
+    fill.style.width = (stage.lastPct || 0) + "%";
+    requestAnimationFrame(() => requestAnimationFrame(() => (fill.style.width = pct + "%")));
+    stage.lastPct = pct;
+  }
+
+  // eases the camera to the new framing instead of jumping
+  function glide(view, target, apply) {
+    const from = { ...view };
+    const t0 = performance.now();
+    const ms = 450;
+    const tick = (now) => {
+      const t = Math.min(1, (now - t0) / ms);
+      const k = 1 - Math.pow(1 - t, 3);
+      for (const key of ["x", "y", "w", "h"]) view[key] = from[key] + (target[key] - from[key]) * k;
+      apply();
+      if (t < 1) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+
+  function enablePanZoom(svg, view, apply) {
+    let drag = null;
+
+    svg.addEventListener("pointerdown", (e) => {
+      drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, moved: false };
+      svg.dataset.moved = "";
+    });
+    svg.addEventListener("pointermove", (e) => {
+      if (!drag) return;
+      const scale = view.w / svg.clientWidth;
+      const dx = e.clientX - drag.x;
+      const dy = e.clientY - drag.y;
+      if (!drag.moved && Math.abs(dx) + Math.abs(dy) > 4) {
+        drag.moved = true;
+        svg.classList.add("dragging");
+        svg.setPointerCapture(e.pointerId);
+      }
+      if (!drag.moved) return;
+      view.x = drag.vx - dx * scale;
+      view.y = drag.vy - dy * scale;
+      apply();
+    });
+    const end = () => {
+      if (drag) svg.dataset.moved = drag.moved ? "1" : "";
+      drag = null;
+      svg.classList.remove("dragging");
+    };
+    svg.addEventListener("pointerup", end);
+    svg.addEventListener("pointercancel", end);
+
+    svg.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const rect = svg.getBoundingClientRect();
+      const factor = Math.exp(e.deltaY * 0.0015);
+      const fx = (e.clientX - rect.left) / rect.width;
+      const fy = (e.clientY - rect.top) / rect.height;
+      const px = view.x + view.w * fx;
+      const py = view.y + view.h * fy;
+      view.w *= factor;
+      view.h *= factor;
+      view.x = px - view.w * fx;
+      view.y = py - view.h * fy;
+      apply();
+    }, { passive: false });
+  }
+
+  // ---------- screens ----------
+
+  function show(id) {
+    for (const s of ["setup", "ask", "done"]) $(s).hidden = s !== id;
+  }
+
+  function buildGenPicker() {
+    const slider = $("gens");
+    slider.value = pickedGens;
+    const sync = () => {
+      pickedGens = parseInt(slider.value, 10);
+      $("gensNum").textContent = pickedGens + (pickedGens === 1 ? " generation" : " generations");
+      $("gensLabel").textContent = "back to your " + GEN_LABELS[pickedGens - 1].toLowerCase();
+      slider.style.setProperty("--fill", ((pickedGens - 1) / 6) * 100 + "%");
+    };
+    slider.oninput = sync;
+    sync();
+  }
+
+  function showSetup() {
+    show("setup");
+    buildGenPicker();
+    $("resume").hidden = !state;
+  }
+
+  function button(label, cls, onclick) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = cls;
+    b.textContent = label;
+    b.onclick = onclick;
+    $("qActions").appendChild(b);
+    return b;
+  }
+
+  // the main buttons need a first name (or a year) before they light up
+  function updateNext() {
+    const q = describe(state.queue[0]);
+    let ok = true;
+    if (q.type === "name") ok = !!$("qFirst").value.trim();
+    if (q.type === "date") ok = qDate.valid();
+    if (q.type === "number") ok = $("qNum").value.trim() !== "";
+    for (const b of $("qActions").querySelectorAll(".needs")) b.disabled = !ok;
+  }
+
+  function nameValue(sex) {
+    return { first: $("qFirst").value.trim(), last: $("qLast").value.trim(), nick: $("qNick").value.trim(), sex };
+  }
+
+  function anchorOf(id) {
+    const p = P(id);
+    if (isLine(id)) return id;
+    if (p.kind === "spouse") return anchorOf(C(p.families[0]).a);
+    if (p.parents) {
+      const c = C(p.parents);
+      const line = c.children.find(isLine);
+      return line || anchorOf(c.a);
+    }
+    return state.root;
+  }
+
+  function section(task) {
+    if (task.t === "parent" && task.of === state.root) return "Your family";
+    if (task.cid && C(task.cid).children.includes(state.root)) return "Your family";
+    const id = task.pid || task.focal || (task.cid && C(task.cid).a) || state.root;
+    const a = P(anchorOf(id));
+    if (a.kind === "you") return "Your family";
+    const side = a.path[0] === "F" ? "Father's side" : "Mother's side";
+    const g = a.path.length;
+    const level = g === 1 ? "Parents" : g === 2 ? "Grandparents" : greats(g - 2).replace(/^./, (s) => s.toUpperCase()) + "grandparents";
+    return side + " \u00b7 " + level;
+  }
+
+  function showAsk() {
+    if (state.done) return showDone();
+    show("ask");
+    const task = state.queue[0];
+    const q = describe(task);
+    $("qNo").textContent = task.revisit
+      ? task.t === "born" ? "Birthdays \u00b7 second round" : "Second round"
+      : q.phase || section(task);
+    $("qHint").textContent = q.hint || "";
+    $("qText").textContent = q.text;
+    $("qBack").style.visibility = history.length ? "visible" : "hidden";
+
+    $("qNameBox").hidden = q.type !== "name";
+    $("qDate").hidden = q.type !== "date";
+    $("qChips").hidden = q.type !== "number";
+    $("qNum").hidden = true;
+    $("qChoices").hidden = q.type !== "choice";
+    $("qActions").innerHTML = "";
+
+    if (q.type === "name") {
+      $("qFirst").value = "";
+      $("qLast").value = q.last || "";
+      $("qNick").value = "";
+      $("qNick").hidden = true;
+      $("qNickOpen").hidden = false;
+      if (q.none) button(q.none, "ghost", () => answer(null));
+      if (q.sex) {
+        // picking brother or sister is also the submit
+        button(q.sex[0], "primary needs", () => answer(nameValue("M")));
+        button(q.sex[1], "primary needs", () => answer(nameValue("F")));
+      } else {
+        button("Next", "primary needs", () => answer(nameValue(null)));
+      }
+      $("qFirst").focus();
+    } else if (q.type === "date") {
+      qDate.set(null);
+      button("Next", "primary needs", () => answer(qDate.get()));
+      qDate.inputs[2].focus();
+    } else if (q.type === "number") {
+      $("qChips").innerHTML = "";
+      for (let n = q.min; n < q.min + 9; n++) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = n;
+        b.onclick = () => answer(n);
+        $("qChips").appendChild(b);
+      }
+      const more = document.createElement("button");
+      more.type = "button";
+      more.textContent = q.min + 9 + "+";
+      more.onclick = () => {
+        $("qChips").hidden = true;
+        $("qNum").hidden = false;
+        $("qNum").min = q.min;
+        $("qNum").value = q.min + 9;
+        button("Next", "primary needs", () => answer(Math.min(30, Math.max(q.min, parseInt($("qNum").value, 10) || q.min))));
+        $("qNum").focus();
+        $("qNum").select();
+        updateNext();
+      };
+      $("qChips").appendChild(more);
+    } else {
+      $("qChoices").innerHTML = "";
+      for (const c of q.choices) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = c.label;
+        b.onclick = () => answer(c.value);
+        $("qChoices").appendChild(b);
+      }
+    }
+
+    $("qSkip").hidden = task.t === "you" || q.type === "choice";
+    $("qSkip").textContent = task.revisit ? "Nobody knows" : "Skip for now";
+    updateNext();
+
+    drawTree($("askStage"), { focus: currentFocus() });
+  }
+
+  function showDone() {
+    show("done");
+    drawTree($("doneStage"), {});
+  }
+
+  // Enter presses the main button, unless there is a choice between two
+  function submit() {
+    const main = $("qActions").querySelectorAll(".primary");
+    if (main.length === 1 && !main[0].disabled) main[0].click();
+  }
+
+  // ---------- dates ----------
+
+  function dateWidget(box) {
+    box.innerHTML = "";
+    const make = (placeholder, max) => {
+      const input = document.createElement("input");
+      input.className = "field";
+      input.type = "number";
+      input.placeholder = placeholder;
+      input.min = 1;
+      input.max = max;
+      box.appendChild(input);
+      return input;
+    };
+    const d = make("Day", 31);
+    const m = make("Month", 12);
+    const y = make("Year", 2100);
+    return {
+      inputs: [d, m, y],
+      get() {
+        const year = parseInt(y.value, 10);
+        if (!year) return null;
+        const out = { y: year };
+        const month = parseInt(m.value, 10);
+        const day = parseInt(d.value, 10);
+        if (month >= 1 && month <= 12) out.m = month;
+        if (out.m && day >= 1 && day <= 31) out.d = day;
+        return out;
+      },
+      set(v) {
+        d.value = (v && v.d) || "";
+        m.value = (v && v.m) || "";
+        y.value = (v && v.y) || "";
+      },
+      valid() {
+        const year = parseInt(y.value, 10);
+        return year >= 1000 && year <= new Date().getFullYear();
+      },
+    };
+  }
+
+  function yearsOf(id) {
+    const p = P(id);
+    const b = p.born && p.born.y;
+    const d = p.died && p.died.y;
+    if (b && d) return b + " \u2013 " + d;
+    if (b) return "b. " + b;
+    if (d) return "d. " + d;
+    return "";
+  }
+
+  // ---------- editing a person ----------
+
+  let editing = null;
+  let editSex = null;
+
+  function paintSex(box, sex) {
+    for (const b of box.children) b.classList.toggle("on", b.dataset.sex === sex);
+  }
+
+  function openEdit(id) {
+    const p = P(id);
+    editing = id;
+    editSex = p.sex;
+    $("editRel").textContent = shortRelation(id);
+    $("editTitle").textContent = nameOf(id);
+    $("eFirst").value = p.first;
+    $("eLast").value = p.last;
+    $("eNick").value = p.nick || "";
+    paintSex($("eSex"), editSex);
+    for (const b of $("eSex").children) b.disabled = fixedSex(id);
+    eBorn.set(p.born);
+    eDied.set(p.died);
+    $("edit").showModal();
+    $("eFirst").focus();
+  }
+
+  function fixedSex(id) {
+    return P(id).kind === "line";
+  }
+
+  function saveEdit() {
+    const fields = {
+      first: $("eFirst").value.trim(),
+      last: $("eLast").value.trim(),
+      nick: $("eNick").value.trim(),
+      sex: editSex,
+      born: eBorn.get(),
+      died: eDied.get(),
+    };
+    fields.unknown = !(fields.first || fields.last);
+    $("edit").close();
+    applyEdit(editing, fields);
+  }
+
+  function applyEdit(id, fields) {
+    Object.assign(P(id), fields);
+
+    // keep the change when stepping back through earlier answers
+    history = history.map((snap) => {
+      const s = JSON.parse(snap);
+      const p = s.people[id];
+      if (p && (p.first || p.last || p.unknown)) Object.assign(p, fields);
+      return JSON.stringify(s);
+    });
+
+    if (!state.done) settle();
+    save();
+    if (state.done) return showDone();
+    const q = describe(state.queue[0]);
+    $("qNo").textContent = q.phase || section(state.queue[0]);
+    $("qText").textContent = q.text;
+    $("qHint").textContent = q.hint || "";
+    drawTree($("askStage"), { focus: currentFocus() });
+  }
+
+  // ---------- storage ----------
+
+  function save() {
+    try {
+      localStorage.setItem(STORE, JSON.stringify({ state, history }));
+    } catch (e) {}
+  }
+
+  function load() {
+    try {
+      const raw = localStorage.getItem(STORE) || localStorage.getItem(OLD_STORE);
+      if (!raw) return;
+      const saved = JSON.parse(raw);
+      state = saved.state;
+      history = saved.history || [];
+    } catch (e) {
+      state = null;
+    }
+  }
+
+  function restart() {
+    if (!window.confirm("Start over? Your answers will be cleared.")) return;
+    state = null;
+    history = [];
+    try {
+      localStorage.removeItem(STORE);
+    } catch (e) {}
+    showSetup();
+  }
+
+  // ---------- wiring ----------
+
+  const qDate = dateWidget($("qDate"));
+  const eBorn = dateWidget($("eBorn"));
+  const eDied = dateWidget($("eDied"));
+  for (const input of qDate.inputs) input.oninput = updateNext;
+  for (const b of $("eSex").children) b.onclick = () => paintSex($("eSex"), (editSex = b.dataset.sex));
+  $("eCancel").onclick = () => $("edit").close();
+  $("editForm").onsubmit = (e) => {
+    e.preventDefault();
+    saveEdit();
+  };
+
+  $("begin").onclick = () => start(pickedGens, $("lateral").checked);
+  $("resume").onclick = () => (state.done ? showDone() : showAsk());
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || $("ask").hidden || $("edit").open) return;
+    if ($("qChoices").hidden || !$("qChoices").firstChild) return;
+    e.preventDefault();
+    $("qChoices").firstChild.click();
+  });
+
+  // the form has no submit button any more, so Enter is handled by hand
+  $("qForm").onsubmit = (e) => e.preventDefault();
+  $("qForm").onkeydown = (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    e.stopPropagation();
+    submit();
+  };
+  $("qNickOpen").onclick = () => {
+    $("qNickOpen").hidden = true;
+    $("qNick").hidden = false;
+    $("qNick").focus();
+  };
+  $("qFirst").oninput = updateNext;
+  $("qNum").oninput = updateNext;
+  $("qSkip").onclick = () => {
+    const task = state.queue[0];
+    if (!task.revisit) return later();
+    const q = describe(task);
+    answer(q.type === "number" ? q.min : null);
+  };
+  $("qBack").onclick = back;
+  $("restartAsk").onclick = restart;
+  $("doneRestart").onclick = restart;
+  $("doneBack").onclick = back;
+  $("doneFit").onclick = () => $("doneStage").fit && $("doneStage").fit();
+  $("donePrint").onclick = () => {
+    $("doneStage").fit && $("doneStage").fit();
+    window.print();
+  };
+
+  load();
+  showSetup();
+})();
