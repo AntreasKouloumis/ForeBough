@@ -106,9 +106,15 @@
     if (p.kind === "spouse") {
       const c = C(p.families[0]);
       const anchor = c.a;
-      if (isLine(anchor) || P(anchor).families[0] !== c.id) return "Partner of " + firstOf(anchor);
       const word = pick("husband", "wife", "partner");
+      if (anchor === state.root) return c.apart ? "Your former " + word : "Your " + word;
+      if (isLine(anchor) || P(anchor).families[0] !== c.id) return "Partner of " + firstOf(anchor);
       return (c.apart ? "Former " + word : word[0].toUpperCase() + word.slice(1)) + " of " + firstOf(anchor);
+    }
+    if (p.kind === "child") {
+      const down = -p.gen;
+      if (down === 1) return "Your " + pick("son", "daughter", "child");
+      return "Your " + greats(down - 2) + pick("grandson", "granddaughter", "grandchild");
     }
     if (p.kind === "kid") {
       const parent = C(p.parents).a;
@@ -119,6 +125,13 @@
       return "A cousin";
     }
     return "";
+  }
+
+  // your own children and their children are "child"; a line ancestor's other
+  // children are half-siblings; everyone else's children are "kid"
+  function childKind(c) {
+    if (c.a === state.root || P(c.a).kind === "child") return "child";
+    return isLine(c.a) ? "half" : "kid";
   }
 
   function shortRelation(id) {
@@ -238,7 +251,7 @@
     if (task.what === "sib") {
       id = addPerson({ kind: "sib", gen: P(task.focal).gen, parents: task.cid });
     } else {
-      id = addPerson({ kind: isLine(c.a) ? "half" : "kid", gen: P(c.a).gen - 1, parents: task.cid });
+      id = addPerson({ kind: childKind(c), gen: P(c.a).gen - 1, parents: task.cid });
     }
     c.children.push(id);
     return id;
@@ -274,7 +287,7 @@
       case "parent":
       case "kid":
         setName(task.pid, value);
-        if (task.t === "you") state.queue.push({ t: "ascend", pid: task.pid });
+        if (task.t === "you") state.queue.push({ t: "spouse", pid: task.pid }, { t: "ascend", pid: task.pid });
         break;
 
       case "sib":
@@ -297,7 +310,7 @@
           C(task.cid).listDone = true;
           // everyone off the direct line gets asked who they married and their children,
           // down to two generations below you
-          for (const id of ids) if (known(id) && P(id).gen > -2) front.push({ t: "spouse", pid: id });
+          for (const id of ids) if (known(id) && P(id).gen > -4) front.push({ t: "spouse", pid: id });
         }
         break;
       }
@@ -357,7 +370,7 @@
 
       case "kids": {
         const c = C(task.cid);
-        const kind = isLine(c.a) ? "half" : "kid";
+        const kind = childKind(c);
         const gen = P(c.a).gen - 1;
         for (let i = 1; i <= value; i++) {
           const k = addPerson({ kind, gen, parents: task.cid });
@@ -491,6 +504,9 @@
         skip: "Nobody knows",
       };
     }
+    if (task.t === "spouse" && task.pid === state.root) {
+      return { text: "Do you have a partner?", hint: "Married or not. Their name, or No one.", type: "name", last: "", none: "No one", skip: true };
+    }
     if (task.t === "spouse") {
       return { text: `Who did ${who(task.pid)} marry?`, hint: "", type: "name", last: "", none: "No one", skip: true };
     }
@@ -510,7 +526,9 @@
       const c = C(task.cid);
       const which = task.n > 1 ? ordinal(task.i) + " " : !task.n && task.i > 1 ? "next " : "";
       return {
-        text: `What is the name of the ${which}child of ${who(c.a)} and ${firstOf(c.b)}?`,
+        text: c.a === state.root
+          ? `What is the name of your ${which}child with ${firstOf(c.b)}?`
+          : `What is the name of the ${which}child of ${who(c.a)} and ${firstOf(c.b)}?`,
         hint: task.n > 1 ? `${task.i} of ${task.n}` : "",
         type: "name",
         last: surnameFrom(task.cid),
@@ -1380,7 +1398,16 @@
   }
   for (const b of $("order").children) b.onclick = () => ((pickedOrder = b.dataset.order), paintOrder());
   paintOrder();
-  $("begin").onclick = () => start(pickedGens, $("lateral").checked, pickedOrder);
+  let pickedLateral = true;
+  function paintLateral() {
+    for (const b of $("lateral").children) b.classList.toggle("on", (b.dataset.lateral === "1") === pickedLateral);
+    $("lateralHint").textContent = pickedLateral
+      ? "Also asks about the brothers and sisters of your oldest generation, with their partners and children."
+      : "Stops at the oldest couples, without their brothers and sisters.";
+  }
+  for (const b of $("lateral").children) b.onclick = () => ((pickedLateral = b.dataset.lateral === "1"), paintLateral());
+  paintLateral();
+  $("begin").onclick = () => start(pickedGens, pickedLateral, pickedOrder);
   $("resume").onclick = () => (state.done ? showDone() : showAsk());
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || $("ask").hidden || $("edit").open) return;

@@ -22,10 +22,12 @@
       <input type="range" id="gens" min="1" max="7" step="1">
       <div class="ticks"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span></div>
     </div>
-    <label class="check gap">
-      <input type="checkbox" id="lateral" checked>
-      <span><b>Spread out at the top</b><br><small>Also ask about the brothers and sisters of your oldest generation, with their partners and children.</small></span>
-    </label>
+    <h2 class="gap">At the top of the tree?</h2>
+    <div class="seg three two" id="lateral">
+      <button type="button" data-lateral="1" class="on">Spread out</button>
+      <button type="button" data-lateral="0">Only the couples</button>
+    </div>
+    <p class="hint" id="lateralHint"></p>
     <h2 class="gap">In what order?</h2>
     <div class="seg three" id="order">
       <button type="button" data-order="layers" class="on">Both sides together</button>
