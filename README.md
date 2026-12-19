@@ -1,4 +1,4 @@
-<p align="center"><img src="public/favicon.svg" width="96" alt="ForeBough"></p>
+<p align="center"><img src=".github/icon.png" width="96" alt="ForeBough"></p>
 
 # ForeBough
 
