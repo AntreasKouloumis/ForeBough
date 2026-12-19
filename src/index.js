@@ -24,7 +24,8 @@ function loginPage(wrong) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>ForeBough</title>
-<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="/icon.png">
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f6f1e9; color: #2b2622; font: 17px/1.5 Georgia, serif; }
@@ -40,7 +41,7 @@ function loginPage(wrong) {
 </head>
 <body>
 <form method="post" action="/login">
-  <h1><img src="/favicon.svg" alt="">ForeBough</h1>
+  <h1><img src="/icon.png" alt="">ForeBough</h1>
   <p class="${wrong ? "err" : ""}">${wrong ? "That password is not right. Try again." : "Enter the password to continue."}</p>
   <input type="password" name="password" autocomplete="current-password" autofocus required>
   <button>Enter</button>
@@ -71,7 +72,7 @@ export default {
       url.protocol = "https:";
       return Response.redirect(url.toString(), 301);
     }
-    if (url.pathname === "/favicon.svg") return env.ASSETS.fetch(request);
+    if (url.pathname === "/favicon-32.png" || url.pathname === "/icon.png") return env.ASSETS.fetch(request);
 
     const code = (env.UNLOCK_CODE || "").trim();
     if (code.toUpperCase() === "OPEN") return serve(request, env);
