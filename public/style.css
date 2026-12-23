@@ -178,7 +178,7 @@ h2.gap { margin-top: 22px; }
 .marriage.apart { stroke-dasharray: 6 5; stroke: var(--branch); }
 .hit { fill: none; stroke: transparent; stroke-width: 22; pointer-events: stroke; }
 .plus { opacity: 0; cursor: pointer; transition: opacity 0.15s ease; }
-.family:hover .plus, .family.open .plus { opacity: 1; }
+.family:hover .plus, .family.open .plus, .person:hover .plus { opacity: 1; }
 .plus circle { fill: var(--card); stroke: var(--accent); stroke-width: 1.5; }
 .plus path { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linecap: round; }
 .plus:hover circle { fill: var(--accent); }
