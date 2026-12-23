@@ -82,10 +82,6 @@
     return n + "x great-";
   }
 
-  function opposite(sex) {
-    return sex === "M" ? "F" : sex === "F" ? "M" : null;
-  }
-
   function relation(id) {
     const p = P(id);
     const pick = (m, f, either) => (p.sex === "M" ? m : p.sex === "F" ? f : either);
@@ -106,7 +102,7 @@
     if (p.kind === "spouse") {
       const c = C(p.families[0]);
       const anchor = c.a;
-      const word = pick("husband", "wife", "partner");
+      const word = "partner";
       if (anchor === state.root) return c.apart ? "Your former " + word : "Your " + word;
       if (isLine(anchor) || P(anchor).families[0] !== c.id) return "Partner of " + firstOf(anchor);
       return (c.apart ? "Former " + word : word[0].toUpperCase() + word.slice(1)) + " of " + firstOf(anchor);
@@ -347,7 +343,7 @@
         P(task.pid).spouseAsked = true;
         if (value) {
           const s = P(task.pid);
-          const sp = addPerson({ kind: "spouse", gen: s.gen, sex: opposite(s.sex), first: value.first, last: value.last, nick: value.nick });
+          const sp = addPerson({ kind: "spouse", gen: s.gen, sex: value.sex || null, first: value.first, last: value.last, nick: value.nick });
           const c = addCouple(s.id, sp);
           front.push({ t: "together", cid: c }, { t: "any", cid: c, what: "kid" }, { t: "later", cid: c, who: [s.id] });
         }
@@ -356,7 +352,7 @@
       case "newPartner":
         if (value) {
           const s = P(task.pid);
-          const np = addPerson({ kind: "spouse", gen: s.gen, sex: opposite(s.sex), first: value.first, last: value.last, nick: value.nick });
+          const np = addPerson({ kind: "spouse", gen: s.gen, sex: value.sex || null, first: value.first, last: value.last, nick: value.nick });
           const c = addCouple(s.id, np);
           C(c).partner = true;
           front.push({ t: "any", cid: c, what: "kid" }, { t: "newPartner", pid: s.id, again: true });
@@ -388,6 +384,15 @@
     state.done ? showDone() : showAsk();
   }
 
+  // the plus on a line: asks whether there is one more brother, sister or child
+  function addMore(cid, what, focal) {
+    history.push(JSON.stringify(state));
+    state.queue = [{ t: "more", cid, what, focal: focal || undefined, ids: [] }, ...state.queue];
+    state.done = false;
+    save();
+    showAsk();
+  }
+
   function back() {
     if (!history.length) return;
     state = JSON.parse(history.pop());
@@ -401,7 +406,7 @@
     return names.length ? names.join(" and ") : null;
   }
 
-  // "your grandfather Andreas", "Eleni's husband Petros", "you"
+  // "your grandfather Andreas", "Eleni's partner Petros", "you"
   function who(id) {
     if (id === state.root) return "you";
     const p = P(id);
@@ -409,7 +414,7 @@
     if (p.kind === "spouse") {
       const c = C(p.families[0]);
       const anchor = c.a;
-      const word = p.sex === "M" ? "husband" : p.sex === "F" ? "wife" : "partner";
+      const word = "partner";
       const role = isLine(anchor) || P(anchor).families[0] !== c.id ? "partner" : c.apart ? "former " + word : word;
       const owner = anchor === state.root ? "your" : possessive(anchor);
       return `${owner} ${role} ${name}`;
@@ -505,10 +510,10 @@
       };
     }
     if (task.t === "spouse" && task.pid === state.root) {
-      return { text: "Do you have a partner?", hint: "Married or not. Their name, or No one.", type: "name", last: "", none: "No one", skip: true };
+      return { text: "Do you have a partner?", hint: "Married or not. Their name, or No one.", type: "name", last: "", none: "No one", sex: ["Man", "Woman"], skip: true };
     }
     if (task.t === "spouse") {
-      return { text: `Who did ${who(task.pid)} marry?`, hint: "", type: "name", last: "", none: "No one", skip: true };
+      return { text: `Who did ${who(task.pid)} marry?`, hint: "", type: "name", last: "", none: "No one", sex: ["Man", "Woman"], skip: true };
     }
     if (task.t === "newPartner") {
       const from = task.from ? C(task.from) : null;
@@ -516,7 +521,7 @@
       const text = task.again
         ? `Did ${who(task.pid)} have another partner after that?`
         : `Did ${who(task.pid)} have a new partner after ${firstOf(ex)}?`;
-      return { text, hint: "Married or not. Only someone they had children with or married.", type: "name", last: "", none: "Nobody", skip: true };
+      return { text, hint: "Married or not. Only someone they had children with or married.", type: "name", last: "", none: "Nobody", sex: ["Man", "Woman"], skip: true };
     }
     if (task.t === "kids") {
       const c = C(task.cid);
@@ -601,7 +606,8 @@
       const c = C(cid);
       const x = offsets[i];
       nodes.push({ id: c.a === id ? c.b : c.a, x, row: p.gen });
-      if (c.children.length) groups.push({ mid: x / 2, kids: c.children });
+      // the first partner sits next to the person, later ones further out and hang their children from their own card
+      if (c.children.length) groups.push({ mid: i === 0 ? x / 2 : x, kids: c.children });
     });
     groups.sort((a, b) => a.mid - b.mid);
 
@@ -624,7 +630,8 @@
 
   function familyBlock(id) {
     const couples = P(id).families;
-    const offsets = couples.map((_, i) => (i === 0 ? GAP : -i * GAP));
+    // all partners on one side, one after the other, in the order they came
+    const offsets = couples.map((_, i) => (i + 1) * GAP);
     return partnersBlock(id, couples, offsets);
   }
 
@@ -745,7 +752,7 @@
     function line(tag, key, attrs, row, cls) {
       const isNew = !before || !before.has(key);
       seen.set(key, true);
-      const e = el(tag, { ...attrs, class: cls }, lines);
+      const e = el(tag, { ...attrs, class: cls }, fam);
       if (isNew) {
         if (!cls.includes("apart")) e.setAttribute("pathLength", 1);
         e.classList.add(cls.includes("apart") ? "fade" : "grow");
@@ -754,31 +761,73 @@
       return e;
     }
 
+    // every family gets its own group: a plus shows on hover or after a click on its lines
+    let fam = lines;
+    const addFamily = (c, at, what) => {
+      // invisible wide copies of the lines make thin lines easy to point at
+      for (const p of [...fam.children]) {
+        const hit = p.cloneNode(false);
+        hit.setAttribute("class", "hit");
+        hit.removeAttribute("pathLength");
+        hit.removeAttribute("style");
+        fam.insertBefore(hit, fam.firstChild);
+      }
+      const g = el("g", { class: "plus", transform: `translate(${at.x} ${at.y})`, "data-cid": c.id, "data-what": what, "data-focal": at.focal || "" }, fam);
+      el("circle", { r: 9 }, g);
+      el("path", { d: "M-4.5 0H4.5M0 -4.5V4.5" }, g);
+      el("title", {}, g).textContent = what === "sib" ? "Add a brother or sister" : "Add a child";
+    };
+
     for (const c of Object.values(state.couples)) {
+      fam = el("g", { class: "family" }, lines);
       if (c.hidden) {
         // siblings of the oldest generation share a bar without parents above it
         const kids = c.children.filter((k) => pos.has(k));
-        if (kids.length < 2) continue;
+        if (!kids.length) continue;
         const xs = kids.map(X);
         const kidTop = Y(kids[0]) - CARD_H / 2;
-        const barY = kidTop - 40;
+        const barY = kidTop - (ROW_H - CARD_H) / 2;
         const row = pos.get(kids[0]).row;
-        line("path", "h" + c.id + ":" + kids.length, { d: `M${Math.min(...xs)} ${barY} H${Math.max(...xs)}` }, row, "branch");
+        if (kids.length > 1) line("path", "h" + c.id + ":" + kids.length, { d: `M${Math.min(...xs)} ${barY} H${Math.max(...xs)}` }, row, "branch");
         kids.forEach((k, i) => line("path", "k" + c.id + ":" + k, { d: `M${xs[i]} ${barY} V${kidTop}` }, row, "branch"));
+        addFamily(c, { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: barY, focal: kids[0] }, "sib");
         continue;
       }
       if (!pos.has(c.a) || !pos.has(c.b)) continue;
-      const left = X(c.a) < X(c.b) ? c.a : c.b;
-      const right = left === c.a ? c.b : c.a;
       const y = Y(c.a);
       const row = pos.get(c.a).row;
-      line("line", "m" + c.id + (c.apart ? "x" : ""), { x1: X(left) + CARD_W / 2, y1: y, x2: X(right) - CARD_W / 2, y2: y }, row, "marriage" + (c.apart ? " apart" : ""));
+      const what = isLineCouple(c.id) ? "sib" : "kid";
+      // c.a is the person, c.b the partner; the first partner stands next to the person,
+      // every later one gets a bracket of their own over the cards in between
+      const others = P(c.a).families.filter((cid) => !isLineCouple(cid) && pos.has(C(cid).b));
+      const turn = Math.max(0, others.indexOf(c.id));
+      const far = what === "kid" && turn > 0;
+      const mid = far ? X(c.b) : (X(c.a) + X(c.b)) / 2;
+      const cls = "marriage" + (c.apart ? " apart" : "");
+      const key = "m" + c.id + (c.apart ? "x" : "");
+      const cardTop = y - CARD_H / 2;
+      const spread = Math.max(1, others.length - 2);
+      const bracketY = cardTop - 22 - (turn - 1) * Math.min(12, 32 / spread);
+      if (far) {
+        const dir = X(c.b) > X(c.a) ? 1 : -1;
+        const from = X(c.a) + dir * (54 - (turn - 1) * Math.min(14, 40 / spread));
+        line("path", key, { d: `M${from} ${cardTop} V${bracketY} H${mid} V${cardTop}`, fill: "none" }, row, cls);
+      } else {
+        const left = X(c.a) < X(c.b) ? c.a : c.b;
+        const right = left === c.a ? c.b : c.a;
+        line("line", key, { x1: X(left) + CARD_W / 2, y1: y, x2: X(right) - CARD_W / 2, y2: y }, row, cls);
+      }
 
       const kids = c.children.filter((k) => pos.has(k));
-      if (!kids.length) continue;
-      const mid = (X(c.a) + X(c.b)) / 2;
+      if (!kids.length) {
+        if (what === "kid") addFamily(c, { x: mid, y: far ? bracketY : y }, what);
+        continue;
+      }
       const kidTop = Y(kids[0]) - CARD_H / 2;
-      const barY = (y + kidTop) / 2;
+      // each partner's children hang from a bar at its own height, so the bars never merge
+      const withKids = others.filter((cid) => C(cid).children.some((k) => pos.has(k))).sort((a, b) => X(C(a).b) - X(C(b).b));
+      const level = Math.max(0, withKids.indexOf(c.id));
+      const barY = (y + kidTop) / 2 - level * Math.min(14, 50 / Math.max(1, withKids.length - 1));
       const xs = kids.map(X);
       const lo = Math.min(mid, ...xs);
       const hi = Math.max(mid, ...xs);
@@ -788,6 +837,7 @@
         line("path", "br" + c.id + ":" + kids.length, { d: `M${mid} ${barY} H${hi}` }, row, "branch");
       }
       kids.forEach((k, i) => line("path", "k" + c.id + ":" + k, { d: `M${xs[i]} ${barY} V${kidTop}` }, pos.get(k).row, "branch"));
+      addFamily(c, { x: mid, y: barY, focal: kids.find(isLine) || kids[0] }, what);
     }
 
     for (const n of nodes) {
@@ -831,6 +881,14 @@
 
     svg.addEventListener("click", (e) => {
       if (svg.dataset.moved) return;
+      const plus = e.target.closest(".plus");
+      if (plus) return addMore(plus.dataset.cid, plus.dataset.what, plus.dataset.focal);
+      const family = e.target.closest(".family");
+      svg.querySelectorAll(".family.open").forEach((f) => f !== family && f.classList.remove("open"));
+      if (family) {
+        family.classList.toggle("open");
+        return;
+      }
       const g = e.target.closest(".person");
       if (!g || g.classList.contains("pending")) return;
       if (e.target.classList.contains("flip")) {
@@ -1297,6 +1355,7 @@
   function saveFile() {
     const holder = document.createElement("div");
     const svg = drawTree(holder, {});
+    for (const e of svg.querySelectorAll(".plus, .hit")) e.remove();
     for (const e of svg.querySelectorAll(".reveal, .renamed, .grow, .fade")) e.classList.remove("reveal", "renamed", "grow", "fade");
     for (const e of svg.querySelectorAll("[style]")) e.removeAttribute("style");
     const [x, y, w, h] = svg.getAttribute("viewBox").split(" ").map(Number);
