@@ -36,4 +36,4 @@ To try it locally, serve `public/` with any static server, for example `npx serv
 
 ## License
 
-All rights reserved. Made by [Antreas Kouloumis](https://www.antreaskouloumis.com).
+MIT. Made by [Antreas Kouloumis](https://www.antreaskouloumis.com).
