@@ -996,7 +996,7 @@
     if (stage.lastBox) glide(view, box, apply);
     stage.lastBox = box;
 
-    enablePanZoom(svg, view, apply);
+    enablePanZoom(svg, view, apply, box, nodes.map((n) => ({ x: X(n.id), y: Y(n.id) })));
     stage.fit = () => glide(view, box, apply);
     return svg;
   }
@@ -1067,12 +1067,15 @@
     stage.lastPct = pct;
   }
 
-  // eases the camera to the new framing instead of jumping
+  // eases the camera to the new framing instead of jumping; a newer glide or a touch
+  // replaces view.run, which ends this one
   function glide(view, target, apply) {
     const from = { ...view };
+    const run = (view.run = {});
     const t0 = performance.now();
     const ms = 450;
     const tick = (now) => {
+      if (view.run !== run) return;
       const t = Math.min(1, (now - t0) / ms);
       const k = 1 - Math.pow(1 - t, 3);
       for (const key of ["x", "y", "w", "h"]) view[key] = from[key] + (target[key] - from[key]) * k;
@@ -1082,16 +1085,177 @@
     requestAnimationFrame(tick);
   }
 
-  function enablePanZoom(svg, view, apply) {
+  const CENTER_AFTER = 5000;
+
+  // The groups of cards that fit whole in w by h. Each one is as many neighbouring rows
+  // as fit, and as many cards next to each other in those rows as fit.
+  function groupsThatFit(cards, w, h) {
+    const rows = [...new Set(cards.map((c) => c.y))].sort((a, b) => a - b);
+    const groups = [];
+    for (let i = 0, lastRow = -1; i < rows.length; i++) {
+      let j = i;
+      while (j + 1 < rows.length && rows[j + 1] - rows[i] + CARD_H <= h) j++;
+      if (j === lastRow) continue;
+      lastRow = j;
+      const inRows = cards.filter((c) => c.y >= rows[i] && c.y <= rows[j]).sort((a, b) => a.x - b.x);
+      for (let k = 0, last = -1; k < inRows.length; k++) {
+        let m = k;
+        while (m + 1 < inRows.length && inRows[m + 1].x - inRows[k].x + CARD_W <= w) m++;
+        if (m === last) continue;
+        last = m;
+        const group = inRows.slice(k, m + 1);
+        const ys = group.map((c) => c.y);
+        groups.push({ cards: group, x: (inRows[k].x + inRows[m].x) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 });
+      }
+    }
+    return groups;
+  }
+
+  // box is the whole tree, cards are the middles of all cards
+  function enablePanZoom(svg, view, apply, box, cards) {
     let drag = null;
+    let timer = 0;
+    let watched = null;
+    const touches = new Map();
+
+    const sizeNow = () => {
+      const r = svg.getBoundingClientRect();
+      return { left: r.left, top: r.top, w: r.width, h: r.height };
+    };
+    // screen pixels per tree unit; the viewBox is fitted whole and centered in the svg
+    const scaleOf = (v, s) => Math.min(s.w / v.w, s.h / v.h);
+
+    // min shows the whole tree. max shows one card: large enough to push the cards
+    // around it off the screen, as long as the card itself still fits.
+    function limits(s) {
+      const fits = (pad) => Math.min(s.w / (CARD_W + pad), s.h / (CARD_H + pad));
+      const alone = Math.max(s.w / (2 * GAP * UNIT - CARD_W), s.h / (2 * ROW_H - CARD_H));
+      const min = scaleOf(box, s);
+      return { min, max: Math.max(min, Math.min(fits(8), Math.max(fits(24), alone))) };
+    }
+
+    const middle = () => ({ x: view.x + view.w / 2, y: view.y + view.h / 2 });
+
+    function look(x, y, scale, s) {
+      const zoom = scale / scaleOf(box, s);
+      view.w = box.w / zoom;
+      view.h = box.h / zoom;
+      view.x = x - view.w / 2;
+      view.y = y - view.h / 2;
+      apply();
+    }
+
+    // the whole tree, one card, or the nearest group of cards that fits, by zoom level
+    function center() {
+      timer = 0;
+      const s = sizeNow();
+      if (!svg.isConnected || !s.w || !s.h) return;
+      const { min, max } = limits(s);
+      const scale = scaleOf(view, s);
+      if (scale <= min * 1.001) return glide(view, box, apply);
+      const at = middle();
+      const nearest = (list) => list.reduce((a, b) => (Math.hypot(b.x - at.x, b.y - at.y) < Math.hypot(a.x - at.x, a.y - at.y) ? b : a));
+      let goal = nearest(cards);
+      const groups = scale >= max * 0.999 ? [] : groupsThatFit(cards, s.w / scale - 8, s.h / scale - 8);
+      if (groups.length) {
+        goal = nearest(groups);
+        // a group that is only part of a larger one gives way to the larger one
+        for (;;) {
+          const larger = groups.filter((g) => g.cards.length > goal.cards.length && goal.cards.every((c) => g.cards.includes(c)));
+          if (!larger.length) break;
+          goal = nearest(larger);
+        }
+      }
+      glide(view, { x: goal.x - view.w / 2, y: goal.y - view.h / 2, w: view.w, h: view.h }, apply);
+    }
+
+    // turning the phone changes both limits, so the zoom is brought back between them
+    function watchSize() {
+      if (watched) return;
+      watched = sizeNow();
+      const observer = new ResizeObserver(() => {
+        if (!svg.isConnected) return observer.disconnect();
+        const s = sizeNow();
+        if (!s.w || !s.h || (s.w === watched.w && s.h === watched.h)) return;
+        const was = limits(watched);
+        const now = limits(s);
+        const scale = scaleOf(view, watched);
+        watched = s;
+        view.run = null;
+        const at = middle();
+        const next = scale <= was.min * 1.001 ? now.min : scale >= was.max * 0.999 ? now.max : Math.min(now.max, Math.max(now.min, scale));
+        look(at.x, at.y, next, s);
+        if (!timer && !touches.size) center();
+      });
+      observer.observe(svg);
+    }
+
+    const startDrag = (p, moved) => (drag = { x: p.x, y: p.y, vx: view.x, vy: view.y, moved });
+
+    const pinchOf = () => {
+      const [a, b] = [...touches.values()];
+      return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)) };
+    };
+
+    // the point of the tree between the fingers stays between them
+    function pinch(before, after) {
+      const s = sizeNow();
+      const { min, max } = limits(s);
+      const old = scaleOf(view, s);
+      const scale = Math.min(max, Math.max(min, (old * after.d) / before.d));
+      const at = middle();
+      const cx = s.left + s.w / 2;
+      const cy = s.top + s.h / 2;
+      let x = at.x + (before.x - cx) / old - (after.x - cx) / scale;
+      let y = at.y + (before.y - cy) / old - (after.y - cy) / scale;
+      if (scale < old || scale === min) {
+        // zooming out takes back whatever hangs outside the tree, so the smallest
+        // zoom always ends on the whole tree
+        const keep = scale > min ? (scale - min) / (old - min) : 0;
+        const pull = (v, from, full) => {
+          const room = (full * (1 - min / scale)) / 2;
+          const mid = from + full / 2;
+          const inside = Math.min(mid + room, Math.max(mid - room, v));
+          return inside + (v - inside) * keep;
+        };
+        x = pull(x, box.x, box.w);
+        y = pull(y, box.y, box.h);
+      }
+      look(x, y, scale, s);
+    }
 
     svg.addEventListener("pointerdown", (e) => {
-      drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, moved: false };
+      clearTimeout(timer);
+      timer = 0;
+      if (e.pointerType !== "mouse") {
+        view.run = null;
+        watchSize();
+        touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (touches.size > 1) {
+          drag = null;
+          svg.dataset.moved = "1";
+          return;
+        }
+      }
+      startDrag({ x: e.clientX, y: e.clientY }, false);
       svg.dataset.moved = "";
     });
     svg.addEventListener("pointermove", (e) => {
+      const touch = touches.get(e.pointerId);
+      if (touches.size > 1) {
+        if (!touch) return;
+        const before = pinchOf();
+        touch.x = e.clientX;
+        touch.y = e.clientY;
+        pinch(before, pinchOf());
+        return;
+      }
+      if (touch) {
+        touch.x = e.clientX;
+        touch.y = e.clientY;
+      }
       if (!drag) return;
-      const scale = view.w / svg.clientWidth;
+      const scale = 1 / scaleOf(view, sizeNow());
       const dx = e.clientX - drag.x;
       const dy = e.clientY - drag.y;
       if (!drag.moved && Math.abs(dx) + Math.abs(dy) > 4) {
@@ -1104,16 +1268,29 @@
       view.y = drag.vy - dy * scale;
       apply();
     });
-    const end = () => {
+    const end = (e) => {
+      const touched = touches.delete(e.pointerId);
+      if (touches.size > 1) return;
+      if (touches.size === 1) {
+        // one finger lifted after a pinch: the other one goes on moving the tree
+        startDrag([...touches.values()][0], true);
+        return;
+      }
       if (drag) svg.dataset.moved = drag.moved ? "1" : "";
       drag = null;
       svg.classList.remove("dragging");
+      if (touched) {
+        clearTimeout(timer);
+        timer = setTimeout(center, CENTER_AFTER);
+      }
     };
     svg.addEventListener("pointerup", end);
     svg.addEventListener("pointercancel", end);
 
     svg.addEventListener("wheel", (e) => {
       e.preventDefault();
+      clearTimeout(timer);
+      timer = 0;
       const rect = svg.getBoundingClientRect();
       const factor = Math.exp(e.deltaY * 0.0015);
       const fx = (e.clientX - rect.left) / rect.width;
